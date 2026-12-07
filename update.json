@@ -1,6 +1,6 @@
 {
-  "latest_version_name": "0.9.2",
-  "latest_version_code": 1,
-  "release_notes": "Improvements & Optimizations : 1. Compressed App Size, 2. UI Enhancements",
-  "apk_url": "https://github.com/MrSpark714/Zen-Mobile-Application/releases/download/0.9.3/app-release.apk"
+  "latest_version_name": "1.0",
+  "latest_version_code": 4,
+  "release_notes": "Improvements & Optimizations : 1. Classes & Attendance UI Redesign, 2. UI Enhancements, 3. New Academic Profile Screen",
+  "apk_url": "https://github.com/MrSpark714/Zen-Mobile-Application/releases/download/1.0/app-release.apk"
 }
