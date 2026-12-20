@@ -2,7 +2,9 @@ package com.example.util;
 
 import com.example.model.AttendanceHistory;
 import com.example.model.ClassSchedule;
+import com.example.model.FileAttachment;
 import com.example.model.Note;
+import com.example.model.NoteFolder;
 import com.example.model.Task;
 import com.example.model.ZenBackupPayload;
 import com.google.gson.Gson;
@@ -256,6 +258,40 @@ public class BackupHelper {
             }
         }
         payload.setAttendanceRecords(historyList);
+
+        // 5. Parse NoteFolders (optional, preserves backwards compatibility with legacy backups)
+        List<NoteFolder> foldersList = new ArrayList<>();
+        if (rootObj.has("note_folders") && !rootObj.get("note_folders").isJsonNull() && rootObj.get("note_folders").isJsonArray()) {
+            JsonArray foldersArr = rootObj.getAsJsonArray("note_folders");
+            for (JsonElement elem : foldersArr) {
+                if (elem != null && elem.isJsonObject()) {
+                    try {
+                        NoteFolder folder = GSON.fromJson(elem, NoteFolder.class);
+                        if (folder != null) foldersList.add(folder);
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+        payload.setNoteFolders(foldersList);
+
+        // 6. Parse FileAttachment metadata (never contains file bytes; preserve ghosts for relinking)
+        List<FileAttachment> attachmentsList = new ArrayList<>();
+        if (rootObj.has("file_attachments") && !rootObj.get("file_attachments").isJsonNull() && rootObj.get("file_attachments").isJsonArray()) {
+            JsonArray attsArr = rootObj.getAsJsonArray("file_attachments");
+            for (JsonElement elem : attsArr) {
+                if (elem != null && elem.isJsonObject()) {
+                    try {
+                        FileAttachment att = GSON.fromJson(elem, FileAttachment.class);
+                        if (att != null) {
+                            att.setNormalizedUriString(FileAttachment.normalizeUriString(att.getUriString()));
+                            att.setScopeKey(FileAttachment.buildScopeKey(att.getNoteId(), att.getFolderId()));
+                            attachmentsList.add(att);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+        payload.setFileAttachments(attachmentsList);
 
         return payload;
     }

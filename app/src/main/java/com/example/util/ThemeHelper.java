@@ -9,6 +9,7 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
 
@@ -18,62 +19,91 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputLayout;
 
 /**
- * ThemeHelper manages user-customizable accent colors in SharedPreferences
- * and provides dynamic tinting utilities for Material Design 3 components.
+ * ThemeHelper enforces the ZEN Dark appearance mode and provides
+ * dynamic tinting utilities for Material Design 3 components.
  */
 public class ThemeHelper {
 
     private static final String PREF_NAME = "zen_theme_preferences";
-    private static final String KEY_SELECTED_ACCENT = "selected_accent_color";
 
-    // Default single accent color (Zen Dark Minimalist primary-container)
-    public static final String COLOR_MINT_DEFAULT = "#BEF264";
-    public static final String COLOR_DEFAULT = COLOR_MINT_DEFAULT;
+    // Default ZEN Dark Neon Lime accent color
+    public static final String COLOR_DARK_ACCENT = "#BEF264";
+    public static final String COLOR_MINT_DEFAULT = COLOR_DARK_ACCENT;
+    public static final String COLOR_DEFAULT = COLOR_DARK_ACCENT;
 
     public static final String[] PALETTE = {
             COLOR_DEFAULT
     };
 
+    public static boolean isDarkModeEnabled(Context context) {
+        return true;
+    }
+
+    public static void setDarkModeEnabled(Context context, boolean darkMode) {
+        applySavedThemeMode(context);
+    }
+
+    public static void applySavedThemeMode(Context context) {
+        int targetMode = AppCompatDelegate.MODE_NIGHT_YES;
+        if (AppCompatDelegate.getDefaultNightMode() != targetMode) {
+            AppCompatDelegate.setDefaultNightMode(targetMode);
+        }
+    }
+
     /**
-     * Retrieves the default accent color as an integer.
+     * Retrieves the active theme accent color as an integer.
      */
     public static int getAccentColor(Context context) {
+        if (context != null) {
+            return ContextCompat.getColor(context, R.color.zen_accent);
+        }
         return Color.parseColor(COLOR_DEFAULT);
     }
 
     /**
-     * Retrieves the default accent color string (HEX).
+     * Retrieves the active accent color string (HEX).
      */
     public static String getAccentColorHex(Context context) {
         return COLOR_DEFAULT;
     }
 
     /**
-     * No-op: the app uses a single default accent color.
+     * No-op: the app uses the ZEN Dark neon-lime accent color.
      */
     public static void setAccentColor(Context context, String hexColor) {
-        // App has only one default accent color
+        // App uses ZEN Dark accent color
     }
 
     /**
-     * Dynamically tints the Floating Action Button (FAB) background and icon.
+     * Dynamically tints the Floating Action Button (FAB) background and icon using ZEN Dark FAB highlight tokens.
      */
     public static void applyAccentToFab(FloatingActionButton fab, int accentColor) {
         if (fab == null) return;
-        fab.setBackgroundTintList(ColorStateList.valueOf(accentColor));
-        int onAccentColor = getOnAccentColor(accentColor);
-        fab.setImageTintList(ColorStateList.valueOf(onAccentColor));
+        int fabBg = ContextCompat.getColor(fab.getContext(), R.color.zen_fab_bg);
+        int onFab = ContextCompat.getColor(fab.getContext(), R.color.zen_on_fab);
+        fab.setBackgroundTintList(ColorStateList.valueOf(fabBg));
+        fab.setImageTintList(ColorStateList.valueOf(onFab));
     }
 
     /**
-     * Dynamically builds a rounded pill background for active navigation tabs.
-     * Uses a full capsule radius (Apple-style continuous concentric curves).
+     * Dynamically builds a rounded pill background (#BEF264) for active navigation tabs in ZEN Dark.
      */
     public static GradientDrawable createActiveTabDrawable(int accentColor) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setShape(GradientDrawable.RECTANGLE);
         drawable.setCornerRadius(1000f); // Auto-clamps to half the height, giving a perfect capsule curve
-        drawable.setColor(accentColor);
+        drawable.setColor(Color.parseColor(COLOR_DARK_ACCENT));
+        return drawable;
+    }
+
+    public static GradientDrawable createActiveTabDrawable(Context context, int accentColor) {
+        if (context == null) {
+            return createActiveTabDrawable(accentColor);
+        }
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setCornerRadius(1000f);
+        drawable.setColor(ContextCompat.getColor(context, R.color.zen_nav_pill_bg));
         return drawable;
     }
 
@@ -83,28 +113,28 @@ public class ThemeHelper {
     public static void applyTabTheme(View tabView, ImageView tabIcon, TextView tabText, boolean isActive, int accentColor) {
         if (tabView == null) return;
         if (isActive) {
-            tabView.setBackground(createActiveTabDrawable(accentColor));
-            int onAccent = getOnAccentColor(accentColor);
+            tabView.setBackground(createActiveTabDrawable(tabView.getContext(), accentColor));
+            int activeFg = ContextCompat.getColor(tabView.getContext(), R.color.zen_nav_pill_fg);
             if (tabIcon != null) {
-                tabIcon.setColorFilter(onAccent);
+                tabIcon.setColorFilter(activeFg);
             }
             if (tabText != null) {
-                tabText.setTextColor(onAccent);
+                tabText.setTextColor(activeFg);
             }
         } else {
             tabView.setBackgroundResource(R.drawable.bg_nav_tab_inactive);
-            int secondaryColor = ContextCompat.getColor(tabView.getContext(), R.color.zen_text_secondary);
+            int inactiveColor = ContextCompat.getColor(tabView.getContext(), R.color.zen_nav_inactive);
             if (tabIcon != null) {
-                tabIcon.setColorFilter(secondaryColor);
+                tabIcon.setColorFilter(inactiveColor);
             }
             if (tabText != null) {
-                tabText.setTextColor(secondaryColor);
+                tabText.setTextColor(inactiveColor);
             }
         }
     }
 
     /**
-     * Dynamically tints a badge or counter with a 15% opacity container background and solid text.
+     * Dynamically tints a badge or counter with a soft lime container background and crisp accent text.
      */
     public static void applyAccentToBadge(TextView badgeView, int accentColor) {
         if (badgeView == null) return;
@@ -113,15 +143,12 @@ public class ThemeHelper {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(20f);
-        // Container background with low alpha
-        int alpha = 35; // ~14% opacity
-        int containerColor = Color.argb(alpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
-        bg.setColor(containerColor);
+        bg.setColor(getAccentContainerColor(accentColor));
         badgeView.setBackground(bg);
     }
 
     /**
-     * Calculates contrasting text/icon color (dark #121212 for bright accents, white for very dark accents).
+     * Calculates contrasting text/icon color (dark #131F00 for bright accents, white for deep accents).
      */
     public static int getOnAccentColor(int color) {
         // Luminance calculation
@@ -130,9 +157,13 @@ public class ThemeHelper {
     }
 
     /**
-     * Generates a 14% opacity container color for secondary chips/cards from the accent color.
+     * Generates the soft container color (#233012 for dark lime)
+     * for chips and badges.
      */
     public static int getAccentContainerColor(int accentColor) {
+        if (accentColor == Color.parseColor(COLOR_DARK_ACCENT)) {
+            return Color.parseColor("#233012");
+        }
         return Color.argb(35, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor));
     }
 
@@ -164,33 +195,29 @@ public class ThemeHelper {
     }
 
     /**
-     * Dynamically styles a MaterialSwitch toggle button:
-     * - When ON (Checked): The Dot (thumb) is solid Black (#121212) to strongly contrast and differ
-     *   from the bright accent track (Mint, Teal, Cyan, Sage, Lime). The Track is tinted with the active accent color.
-     * - When OFF (Unchecked): The Dot is muted gray (#8E8E93) and the Track is dark surface (#2A2A2A).
+     * Dynamically styles a MaterialSwitch toggle button for the ZEN Dark theme.
      */
     public static void applyAccentToSwitch(MaterialSwitch materialSwitch, int accentColor) {
         if (materialSwitch == null) return;
+        Context ctx = materialSwitch.getContext();
 
-        // Thumb ("Dot"): Black when ON, Muted Gray when OFF
         int[][] thumbStates = new int[][]{
                 new int[]{android.R.attr.state_checked},
                 new int[]{-android.R.attr.state_checked}
         };
         int[] thumbColors = new int[]{
-                Color.parseColor("#121212"), // Black dot when ON
-                Color.parseColor("#8E8E93")  // Muted gray dot when OFF
+                ContextCompat.getColor(ctx, R.color.zen_on_accent),
+                ContextCompat.getColor(ctx, R.color.zen_text_tertiary)
         };
         materialSwitch.setThumbTintList(new ColorStateList(thumbStates, thumbColors));
 
-        // Track (Capsule background): Accent color when ON, Dark surface when OFF
         int[][] trackStates = new int[][]{
                 new int[]{android.R.attr.state_checked},
                 new int[]{-android.R.attr.state_checked}
         };
         int[] trackColors = new int[]{
-                accentColor,                 // Dynamic Accent track when ON
-                Color.parseColor("#2A2A2A")  // Dark surface track when OFF
+                accentColor,
+                ContextCompat.getColor(ctx, R.color.zen_border)
         };
         materialSwitch.setTrackTintList(new ColorStateList(trackStates, trackColors));
         materialSwitch.setThumbIconTintList(null);
@@ -280,5 +307,43 @@ public class ThemeHelper {
                 .edit()
                 .putLong("last_backup_timestamp_ms", System.currentTimeMillis())
                 .apply();
+    }
+
+    /**
+     * Attaches a subtle, modern tactile scale bounce (0.91f -> 1.0f) on press.
+     * Never consumes touch events so click listeners and drawables continue working normally.
+     */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    public static void attachPressScale(View... views) {
+        if (views == null) return;
+        for (View view : views) {
+            if (view == null) continue;
+            view.setOnTouchListener((v, event) -> {
+                switch (event.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        v.animate().cancel();
+                        v.animate()
+                                .scaleX(0.91f)
+                                .scaleY(0.91f)
+                                .setDuration(75)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                .start();
+                        break;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        v.animate().cancel();
+                        v.animate()
+                                .scaleX(1.0f)
+                                .scaleY(1.0f)
+                                .setDuration(140)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f))
+                                .start();
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            });
+        }
     }
 }

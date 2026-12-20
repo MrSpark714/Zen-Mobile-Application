@@ -10,4 +10,7 @@
     <cache-path
         name="shared_files"
         path="shared" />
+    <cache-path
+        name="share_bundles"
+        path="share_bundles" />
 </paths>

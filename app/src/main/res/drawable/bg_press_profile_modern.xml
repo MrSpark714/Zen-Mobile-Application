@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:enterFadeDuration="50"
+    android:exitFadeDuration="160">
+    <item android:state_pressed="true">
+        <inset
+            android:insetBottom="5dp"
+            android:insetLeft="5dp"
+            android:insetRight="5dp"
+            android:insetTop="5dp">
+            <shape android:shape="oval">
+                <solid android:color="@android:color/transparent" />
+                <stroke
+                    android:width="2dp"
+                    android:color="@color/zen_press_icon_stroke" />
+            </shape>
+        </inset>
+    </item>
+    <item android:state_focused="true">
+        <inset
+            android:insetBottom="5dp"
+            android:insetLeft="5dp"
+            android:insetRight="5dp"
+            android:insetTop="5dp">
+            <shape android:shape="oval">
+                <solid android:color="@android:color/transparent" />
+                <stroke
+                    android:width="2dp"
+                    android:color="@color/zen_press_icon_stroke" />
+            </shape>
+        </inset>
+    </item>
+    <item android:drawable="@android:color/transparent" />
+</selector>

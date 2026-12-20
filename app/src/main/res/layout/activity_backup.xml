@@ -947,6 +947,7 @@
                         android:checked="true"
                         android:contentDescription="Toggle haptic feedback on actions" />
                 </LinearLayout>
+
             </LinearLayout>
 
             <!-- SECTION 3B: SECTION SCHEDULE SYNC -->
@@ -1131,11 +1132,11 @@
                 android:id="@+id/card_cohort_sharing"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardBackgroundColor="#181F12"
+                app:cardBackgroundColor="@color/zen_surface"
                 app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/zen_outline_variant"
-                app:strokeWidth="1.5dp">
+                app:strokeColor="@color/zen_border"
+                app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -1564,7 +1565,7 @@
                     android:layout_marginStart="6dp"
                     android:fontFamily="@font/inter"
                     android:includeFontPadding="false"
-                    android:text="Data is stored strictly locally. No tracking or telemetry."
+                    android:text="All personal data stays 100% strictly local on this device."
                     android:textColor="@color/zen_text_tertiary"
                     android:textSize="11sp" />
             </LinearLayout>

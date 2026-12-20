@@ -137,6 +137,7 @@ public class BackupActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeHelper.applySavedThemeMode(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_backup);
 
@@ -591,11 +592,15 @@ public class BackupActivity extends AppCompatActivity {
                 List<Task> tasks = new ArrayList<>();
                 List<ClassSchedule> schedules = new ArrayList<>();
                 List<AttendanceHistory> records = database.attendanceHistoryDao().getAllRecordsSync();
+                List<com.example.model.NoteFolder> noteFolders = new ArrayList<>();
+                List<com.example.model.FileAttachment> fileAttachments = new ArrayList<>();
 
                 if (backupType.equals(ZenBackupPayload.TYPE_FULL)) {
                     notes = database.noteDao().getAllNotesSync();
                     tasks = database.taskDao().getAllTasksSync();
                     schedules = database.classScheduleDao().getAllSchedulesSync();
+                    noteFolders = database.noteFolderDao().getAllFoldersSync();
+                    fileAttachments = database.fileAttachmentDao().getAllAttachmentsSync();
                 } else if (backupType.equals(ZenBackupPayload.TYPE_ATTENDANCE_ONLY)) {
                     notes = new ArrayList<>();
                     tasks = new ArrayList<>();
@@ -603,9 +608,13 @@ public class BackupActivity extends AppCompatActivity {
                 } else if (backupType.equals(ZenBackupPayload.TYPE_NOTES_ATTENDANCE)) {
                     notes = database.noteDao().getAllNotesSync();
                     schedules = database.classScheduleDao().getAllSchedulesSync();
+                    noteFolders = database.noteFolderDao().getAllFoldersSync();
+                    fileAttachments = database.fileAttachmentDao().getAllAttachmentsSync();
                 }
 
-                ZenBackupPayload payload = new ZenBackupPayload(backupType, notes, tasks, schedules, records);
+                ZenBackupPayload payload = new ZenBackupPayload(
+                        backupType, notes, tasks, schedules, records, noteFolders, fileAttachments
+                );
                 pendingExportJson = BackupHelper.serialize(payload);
 
                 String defaultFileName = BackupHelper.generateBackupFileName(backupType);
@@ -713,7 +722,7 @@ public class BackupActivity extends AppCompatActivity {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setDimAmount(0.72f);
+            window.setDimAmount(0.48f);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {
                     window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
@@ -730,17 +739,20 @@ public class BackupActivity extends AppCompatActivity {
         MaterialButton btnCancel = dialog.findViewById(R.id.btn_restore_cancel);
         MaterialButton btnConfirm = dialog.findViewById(R.id.btn_restore_confirm);
 
+        int primaryText = getColor(R.color.zen_text_primary);
+        int mutedText = getColor(R.color.zen_text_tertiary);
+
         tvNotes.setText(String.valueOf(noteCount));
-        tvNotes.setTextColor(noteCount > 0 ? Color.WHITE : Color.parseColor("#D4D4D8"));
+        tvNotes.setTextColor(noteCount > 0 ? primaryText : mutedText);
 
         tvTasks.setText(String.valueOf(taskCount));
-        tvTasks.setTextColor(taskCount > 0 ? Color.WHITE : Color.parseColor("#D4D4D8"));
+        tvTasks.setTextColor(taskCount > 0 ? primaryText : mutedText);
 
         tvSchedules.setText(String.valueOf(scheduleCount));
-        tvSchedules.setTextColor(scheduleCount > 0 ? Color.WHITE : Color.parseColor("#D4D4D8"));
+        tvSchedules.setTextColor(scheduleCount > 0 ? primaryText : mutedText);
 
         tvAttendance.setText(String.valueOf(recordCount));
-        tvAttendance.setTextColor(recordCount > 0 ? Color.WHITE : Color.parseColor("#D4D4D8"));
+        tvAttendance.setTextColor(recordCount > 0 ? primaryText : mutedText);
 
         ThemeHelper.applyAccentToPrimaryButton(btnConfirm, ThemeHelper.getAccentColor(this));
 
@@ -759,6 +771,9 @@ public class BackupActivity extends AppCompatActivity {
 
         AppDatabase.databaseWriteExecutor.execute(() -> {
             try {
+                if (!payload.getNoteFolders().isEmpty()) {
+                    database.noteFolderDao().insertAll(payload.getNoteFolders());
+                }
                 if (!payload.getNotes().isEmpty()) {
                     database.noteDao().insertAll(payload.getNotes());
                 }
@@ -772,13 +787,42 @@ public class BackupActivity extends AppCompatActivity {
                     database.attendanceHistoryDao().insertAll(payload.getAttendanceRecords());
                 }
 
+                // Restore FileAttachment metadata ghosts WITHOUT dropping inaccessible URIs
+                int totalAttachments = 0;
+                int needsRelinkCount = 0;
+                List<com.example.model.FileAttachment> incomingAttachments = payload.getFileAttachments();
+                if (!incomingAttachments.isEmpty()) {
+                    for (com.example.model.FileAttachment att : incomingAttachments) {
+                        totalAttachments++;
+                        boolean accessible = com.example.util.AttachmentHelper.isUriAccessible(this, att.getUriString());
+                        att.setLinkStatus(accessible
+                                ? com.example.model.FileAttachment.LINK_STATUS_OK
+                                : com.example.model.FileAttachment.LINK_STATUS_NEEDS_RELINK);
+                        if (!accessible) {
+                            needsRelinkCount++;
+                        }
+                        att.setNormalizedUriString(com.example.model.FileAttachment.normalizeUriString(att.getUriString()));
+                        att.setScopeKey(com.example.model.FileAttachment.buildScopeKey(att.getNoteId(), att.getFolderId()));
+                    }
+                    database.fileAttachmentDao().insertAllIgnoreDuplicates(incomingAttachments);
+                }
+
+                final int finalNeedsRelink = needsRelinkCount;
+                final int finalTotalAtts = totalAttachments;
                 long dbBytes = computeDatabaseBytes();
                 mainHandler.post(() -> {
                     showProgress(false);
                     applyDatabaseSizeText(dbBytes);
                     loadLocalDatabaseStats();
                     runDatabaseIntegrityCheck(false);
-                    showSuccessSnackbar("Restore completed successfully!");
+                    if (finalNeedsRelink > 0) {
+                        showSuccessSnackbar("Restored! " + finalNeedsRelink + " of " + finalTotalAtts
+                                + " file links need relinking in Notes.");
+                    } else if (finalTotalAtts > 0) {
+                        showSuccessSnackbar("Restore complete! All " + finalTotalAtts + " file links verified.");
+                    } else {
+                        showSuccessSnackbar("Restore completed successfully!");
+                    }
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
@@ -922,7 +966,7 @@ public class BackupActivity extends AppCompatActivity {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setDimAmount(0.72f);
+            window.setDimAmount(0.48f);
         }
 
         TextInputLayout tilUrl = dialog.findViewById(R.id.til_repo_base_url);

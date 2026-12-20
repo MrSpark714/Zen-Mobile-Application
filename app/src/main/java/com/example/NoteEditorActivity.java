@@ -28,19 +28,30 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import android.net.Uri;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
+import com.example.adapter.FileAttachmentAdapter;
 import com.example.database.AppDatabase;
+import com.example.model.FileAttachment;
 import com.example.model.Note;
+import com.example.util.AttachmentHelper;
 import com.example.util.DeleteConfirmationDialog;
+import com.example.util.NotesSheetHelper;
 import com.example.util.ThemeHelper;
 import com.google.android.material.button.MaterialButton;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -56,6 +67,8 @@ public class NoteEditorActivity extends AppCompatActivity {
 
     public static final String EXTRA_NOTE = "extra_note";
     public static final String EXTRA_NOTE_ID = "extra_note_id";
+    public static final String EXTRA_FOLDER_ID = "extra_folder_id";
+    public static final String EXTRA_DEFAULT_SUBJECT = "extra_default_subject";
 
     // UI View references
     private EditText etTitle;
@@ -79,7 +92,14 @@ public class NoteEditorActivity extends AppCompatActivity {
     private TextView tvColorLabel;
 
     private LinearLayout btnInsertDate;
+    private LinearLayout btnAttachFile;
     private LinearLayout colorPickerStrip;
+    private EditText etSubject;
+    private EditText etCategory;
+    private LinearLayout sectionAttachments;
+    private TextView tvAttachmentCount;
+    private RecyclerView rvAttachments;
+    private FileAttachmentAdapter attachmentAdapter;
 
     // Target Date Badge
     private LinearLayout layoutTargetDateBadge;
@@ -99,9 +119,18 @@ public class NoteEditorActivity extends AppCompatActivity {
     private AppDatabase database;
     private Note existingNote;
     private int noteId = -1;
+    private Integer folderId = null;
     private boolean isImportant = false;
     private String noteThemeColorHex = "";
     private String attachedTargetDate = "";
+    private List<FileAttachment> currentNoteAttachments = new ArrayList<>();
+    private FileAttachment pendingRelinkTarget = null;
+
+    private final ActivityResultLauncher<String[]> attachFileLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::handleAttachUriSelected);
+
+    private final ActivityResultLauncher<String[]> relinkFileLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::handleSingleRelinkUri);
 
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault());
     private final SimpleDateFormat popupDateFormat = new SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault());
@@ -149,7 +178,52 @@ public class NoteEditorActivity extends AppCompatActivity {
         tvColorLabel = (TextView) btnFormatColor.getChildAt(1);
 
         btnInsertDate = findViewById(R.id.btn_insert_date);
+        btnAttachFile = findViewById(R.id.btn_attach_file);
         colorPickerStrip = findViewById(R.id.color_picker_strip);
+        etSubject = findViewById(R.id.et_note_subject);
+        etCategory = findViewById(R.id.et_note_category);
+        sectionAttachments = findViewById(R.id.section_editor_attachments);
+        tvAttachmentCount = findViewById(R.id.tv_editor_attachment_count);
+        rvAttachments = findViewById(R.id.rv_editor_attachments);
+
+        attachmentAdapter = new FileAttachmentAdapter(new FileAttachmentAdapter.OnAttachmentActionListener() {
+            @Override
+            public void onOpenAttachment(FileAttachment attachment) {
+                AttachmentHelper.openAttachment(NoteEditorActivity.this, attachment, broken ->
+                        Toast.makeText(NoteEditorActivity.this, "File link broken. Tap Relink to fix.", Toast.LENGTH_SHORT).show()
+                );
+            }
+
+            @Override
+            public void onUnlinkAttachment(FileAttachment attachment) {
+                DeleteConfirmationDialog.show(
+                        NoteEditorActivity.this,
+                        "Unlink File?",
+                        "This removes the reference from ZEN only. Your original file on device storage will NOT be deleted.",
+                        attachment.getDisplayName(),
+                        "Unlink Only",
+                        R.drawable.bg_pill_surface_outline,
+                        ContextCompat.getColor(NoteEditorActivity.this, R.color.zen_text_secondary),
+                        AttachmentHelper.formatBytes(attachment.getSizeBytes()),
+                        attachment.getExtension().toUpperCase(Locale.ROOT),
+                        "Unlink",
+                        () -> AppDatabase.databaseWriteExecutor.execute(() -> {
+                            database.fileAttachmentDao().deleteById(attachment.getId());
+                            runOnUiThread(() -> Toast.makeText(NoteEditorActivity.this, "File unlinked", Toast.LENGTH_SHORT).show());
+                        })
+                );
+            }
+
+            @Override
+            public void onRelinkAttachment(FileAttachment attachment) {
+                pendingRelinkTarget = attachment;
+                relinkFileLauncher.launch(AttachmentHelper.SUPPORTED_MIME_TYPES);
+            }
+        });
+        if (rvAttachments != null) {
+            rvAttachments.setLayoutManager(new LinearLayoutManager(this));
+            rvAttachments.setAdapter(attachmentAdapter);
+        }
 
         layoutTargetDateBadge = findViewById(R.id.layout_target_date_badge);
         tvAttachedDate = findViewById(R.id.tv_attached_date);
@@ -158,11 +232,18 @@ public class NoteEditorActivity extends AppCompatActivity {
 
     private void checkIntentData() {
         Intent intent = getIntent();
+        if (intent != null && intent.hasExtra(EXTRA_FOLDER_ID)) {
+            int fid = intent.getIntExtra(EXTRA_FOLDER_ID, -1);
+            folderId = fid > 0 ? fid : null;
+        }
         if (intent != null && intent.hasExtra(EXTRA_NOTE)) {
             existingNote = (Note) intent.getSerializableExtra(EXTRA_NOTE);
             if (existingNote != null) {
                 noteId = existingNote.getId();
+                folderId = existingNote.getFolderId();
                 etTitle.setText(existingNote.getTitle());
+                if (etSubject != null) etSubject.setText(existingNote.getSubject());
+                if (etCategory != null) etCategory.setText(existingNote.getCategory());
 
                 // Parse rich HTML or plain text into Spannable
                 String content = existingNote.getContent();
@@ -189,17 +270,38 @@ public class NoteEditorActivity extends AppCompatActivity {
                 updateImportantUI();
                 updateDateBadgeUI();
                 updateCounters();
+                observeNoteAttachments(noteId);
                 return;
             }
         }
 
         // New Note Mode
+        if (intent != null && intent.hasExtra(EXTRA_DEFAULT_SUBJECT) && etSubject != null) {
+            etSubject.setText(intent.getStringExtra(EXTRA_DEFAULT_SUBJECT));
+        }
         tvEditorTitle.setText("NEW NOTE");
         btnDelete.setVisibility(View.GONE);
         tvDate.setText("Created: " + dateFormat.format(new Date()));
         updateImportantUI();
         updateDateBadgeUI();
         updateCounters();
+    }
+
+    private void observeNoteAttachments(int targetNoteId) {
+        if (targetNoteId <= 0) return;
+        database.fileAttachmentDao().getAttachmentsByNote(targetNoteId).observe(this, list -> {
+            currentNoteAttachments = list != null ? list : new ArrayList<>();
+            if (sectionAttachments != null) {
+                sectionAttachments.setVisibility(currentNoteAttachments.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            if (tvAttachmentCount != null) {
+                int c = currentNoteAttachments.size();
+                tvAttachmentCount.setText(c + (c == 1 ? " file" : " files"));
+            }
+            if (attachmentAdapter != null) {
+                attachmentAdapter.setAttachments(currentNoteAttachments);
+            }
+        });
     }
 
     private void setupListeners() {
@@ -262,13 +364,18 @@ public class NoteEditorActivity extends AppCompatActivity {
         // Date Picker Tool (Popup Screen)
         btnInsertDate.setOnClickListener(v -> showPopupDatePickerDialog());
 
-        // Setup Color Chips
-        setupColorChip(R.id.color_mint, "#B9F6CA");
-        setupColorChip(R.id.color_gold, "#FFE082");
-        setupColorChip(R.id.color_coral, "#FF8A80");
-        setupColorChip(R.id.color_blue, "#80D8FF");
-        setupColorChip(R.id.color_lavender, "#EA80FC");
-        setupColorChip(R.id.color_white, "#F5F5F5");
+        // Attach File Tool (SAF OpenDocument)
+        if (btnAttachFile != null) {
+            btnAttachFile.setOnClickListener(v -> attachFileLauncher.launch(AttachmentHelper.SUPPORTED_MIME_TYPES));
+        }
+
+        // Setup Color Chips (Daylight AA-contrast hues)
+        setupColorChip(R.id.color_mint, "#16A34A");
+        setupColorChip(R.id.color_gold, "#B45309");
+        setupColorChip(R.id.color_coral, "#DC2626");
+        setupColorChip(R.id.color_blue, "#0284C7");
+        setupColorChip(R.id.color_lavender, "#7E22CE");
+        setupColorChip(R.id.color_white, "#52525B");
     }
 
     private void setupColorChip(int viewId, String hexColor) {
@@ -396,7 +503,7 @@ public class NoteEditorActivity extends AppCompatActivity {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setDimAmount(0.72f);
+            window.setDimAmount(0.48f);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {
                     window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
@@ -531,7 +638,7 @@ public class NoteEditorActivity extends AppCompatActivity {
                         dayView.setTypeface(null, Typeface.NORMAL);
                     } else {
                         dayView.setBackground(null);
-                        dayView.setTextColor(Color.parseColor("#52554D"));
+                        dayView.setTextColor(Color.parseColor("#A1A1AA"));
                         dayView.setTypeface(null, Typeface.NORMAL);
                     }
 
@@ -627,28 +734,154 @@ public class NoteEditorActivity extends AppCompatActivity {
 
     private void shareCurrentNote() {
         String title = etTitle.getText().toString().trim();
-        String body = etBody.getText().toString().trim();
+        String bodyHtml = serializeBodyHtml();
+        String subject = etSubject != null && etSubject.getText() != null ? etSubject.getText().toString().trim() : "";
+        String category = etCategory != null && etCategory.getText() != null ? etCategory.getText().toString().trim() : "";
 
-        if (TextUtils.isEmpty(title) && TextUtils.isEmpty(body)) {
+        if (TextUtils.isEmpty(title) && TextUtils.isEmpty(etBody.getText().toString().trim()) && currentNoteAttachments.isEmpty()) {
             Toast.makeText(this, "Note is empty", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        StringBuilder shareBuilder = new StringBuilder();
-        if (!TextUtils.isEmpty(title)) {
-            shareBuilder.append(title).append("\n\n");
-        }
-        if (!TextUtils.isEmpty(attachedTargetDate)) {
-            shareBuilder.append("📅 Date: ").append(attachedTargetDate).append("\n\n");
-        }
-        shareBuilder.append(body);
+        Note snapshot = new Note(
+                Math.max(0, noteId),
+                title,
+                bodyHtml,
+                System.currentTimeMillis(),
+                isImportant,
+                noteThemeColorHex,
+                attachedTargetDate,
+                folderId,
+                subject,
+                category
+        );
+        List<Note> single = new ArrayList<>();
+        single.add(snapshot);
 
-        Intent shareIntent = new Intent(Intent.ACTION_SEND);
-        shareIntent.setType("text/plain");
-        shareIntent.putExtra(Intent.EXTRA_SUBJECT, !TextUtils.isEmpty(title) ? title : "ZEN Note");
-        shareIntent.putExtra(Intent.EXTRA_TEXT, shareBuilder.toString());
+        String bundleTitle = !TextUtils.isEmpty(title) ? title : "ZEN Note";
+        NotesSheetHelper.showAiShareBundleSheet(
+                this,
+                "Share Note & Files",
+                bundleTitle,
+                null,
+                single,
+                currentNoteAttachments
+        );
+    }
 
-        startActivity(Intent.createChooser(shareIntent, "Share or Save Note to..."));
+    private void handleAttachUriSelected(Uri uri) {
+        if (uri == null) return;
+        AttachmentHelper.takePersistableReadPermission(this, uri);
+        AttachmentHelper.AttachmentMetadata meta = AttachmentHelper.queryMetadata(this, uri);
+        String defaultSubject = etSubject != null && etSubject.getText() != null ? etSubject.getText().toString().trim() : "";
+        String defaultCategory = etCategory != null && etCategory.getText() != null ? etCategory.getText().toString().trim() : "";
+
+        NotesSheetHelper.showAttachmentMetadataSheet(
+                this,
+                meta,
+                defaultSubject,
+                defaultCategory,
+                (subject, category, tags) -> ensureNoteSavedThenAttach(uri, meta, subject, category, tags)
+        );
+    }
+
+    private void ensureNoteSavedThenAttach(
+            Uri uri,
+            AttachmentHelper.AttachmentMetadata meta,
+            String subject,
+            String category,
+            String tags
+    ) {
+        String title = etTitle.getText().toString().trim();
+        String noteSubject = etSubject != null && etSubject.getText() != null ? etSubject.getText().toString().trim() : "";
+        String noteCategory = etCategory != null && etCategory.getText() != null ? etCategory.getText().toString().trim() : "";
+        String bodyHtml = serializeBodyHtml();
+        long now = System.currentTimeMillis();
+
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            if (existingNote == null || noteId <= 0) {
+                Note newNote = new Note(
+                        !title.isEmpty() ? title : meta.displayName,
+                        bodyHtml,
+                        now,
+                        isImportant,
+                        noteThemeColorHex,
+                        attachedTargetDate,
+                        folderId,
+                        !noteSubject.isEmpty() ? noteSubject : subject,
+                        !noteCategory.isEmpty() ? noteCategory : category
+                );
+                long newId = database.noteDao().insert(newNote);
+                newNote.setId((int) newId);
+                existingNote = newNote;
+                noteId = (int) newId;
+                runOnUiThread(() -> {
+                    btnDelete.setVisibility(View.VISIBLE);
+                    tvEditorTitle.setText("EDIT NOTE");
+                    if (TextUtils.isEmpty(etTitle.getText())) {
+                        etTitle.setText(newNote.getTitle());
+                    }
+                    observeNoteAttachments(noteId);
+                });
+            }
+
+            String uriStr = uri.toString();
+            String normalized = FileAttachment.normalizeUriString(uriStr);
+            String scopeKey = FileAttachment.buildScopeKey(noteId, folderId);
+            int dup = database.fileAttachmentDao().countByScopeAndUri(scopeKey, normalized);
+            if (dup > 0) {
+                runOnUiThread(() -> Toast.makeText(this, "This file is already linked to this note.", Toast.LENGTH_SHORT).show());
+                return;
+            }
+
+            FileAttachment att = new FileAttachment(
+                    noteId,
+                    folderId,
+                    uriStr,
+                    meta.displayName,
+                    meta.mimeType,
+                    meta.extension,
+                    meta.sizeBytes,
+                    subject,
+                    category,
+                    tags
+            );
+            try {
+                database.fileAttachmentDao().insert(att);
+                runOnUiThread(() -> Toast.makeText(this, "File linked (no copy made)", Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Already linked to this note.", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void handleSingleRelinkUri(Uri uri) {
+        FileAttachment target = pendingRelinkTarget;
+        pendingRelinkTarget = null;
+        if (uri == null || target == null) return;
+        AttachmentHelper.takePersistableReadPermission(this, uri);
+        AttachmentHelper.AttachmentMetadata meta = AttachmentHelper.queryMetadata(this, uri);
+        String uriStr = uri.toString();
+        String normalized = FileAttachment.normalizeUriString(uriStr);
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            database.fileAttachmentDao().relinkAttachment(
+                    target.getId(),
+                    uriStr,
+                    normalized,
+                    meta.sizeBytes > 0 ? meta.sizeBytes : target.getSizeBytes(),
+                    meta.mimeType
+            );
+            runOnUiThread(() -> Toast.makeText(this, "Relinked " + target.getDisplayName(), Toast.LENGTH_SHORT).show());
+        });
+    }
+
+    private String serializeBodyHtml() {
+        Editable bodyEditable = etBody.getText();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            return Html.toHtml(bodyEditable, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE);
+        } else {
+            return Html.toHtml(bodyEditable);
+        }
     }
 
     private void setupTextWatchers() {
@@ -722,24 +955,20 @@ public class NoteEditorActivity extends AppCompatActivity {
     private void saveNoteAndFinish() {
         String title = etTitle.getText().toString().trim();
         Editable bodyEditable = etBody.getText();
+        String subject = etSubject != null && etSubject.getText() != null ? etSubject.getText().toString().trim() : "";
+        String category = etCategory != null && etCategory.getText() != null ? etCategory.getText().toString().trim() : "";
 
-        if (TextUtils.isEmpty(title) && TextUtils.isEmpty(bodyEditable.toString().trim())) {
+        if (TextUtils.isEmpty(title) && TextUtils.isEmpty(bodyEditable.toString().trim()) && existingNote == null) {
             finish();
             return;
         }
 
-        // Convert Spannable to HTML if spans exist, else plain string
-        String contentToSave;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            contentToSave = Html.toHtml(bodyEditable, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE);
-        } else {
-            contentToSave = Html.toHtml(bodyEditable);
-        }
-
+        String contentToSave = serializeBodyHtml();
         long currentTimestamp = System.currentTimeMillis();
 
         if (existingNote == null) {
-            Note newNote = new Note(title, contentToSave, currentTimestamp, isImportant, noteThemeColorHex, attachedTargetDate);
+            Note newNote = new Note(title, contentToSave, currentTimestamp, isImportant, noteThemeColorHex,
+                    attachedTargetDate, folderId, subject, category);
             AppDatabase.databaseWriteExecutor.execute(() -> database.noteDao().insert(newNote));
         } else {
             existingNote.setTitle(title);
@@ -748,6 +977,9 @@ public class NoteEditorActivity extends AppCompatActivity {
             existingNote.setImportant(isImportant);
             existingNote.setColorHex(noteThemeColorHex);
             existingNote.setTargetDate(attachedTargetDate);
+            existingNote.setFolderId(folderId);
+            existingNote.setSubject(subject);
+            existingNote.setCategory(category);
             AppDatabase.databaseWriteExecutor.execute(() -> database.noteDao().update(existingNote));
         }
 
@@ -770,8 +1002,11 @@ public class NoteEditorActivity extends AppCompatActivity {
                 fallbackTs,
                 () -> {
                     if (existingNote != null) {
-                        AppDatabase.databaseWriteExecutor.execute(() -> database.noteDao().delete(existingNote));
-                        Toast.makeText(NoteEditorActivity.this, "Note deleted", Toast.LENGTH_SHORT).show();
+                        AppDatabase.databaseWriteExecutor.execute(() -> {
+                            database.fileAttachmentDao().deleteByNoteId(existingNote.getId());
+                            database.noteDao().delete(existingNote);
+                        });
+                        Toast.makeText(NoteEditorActivity.this, "Note deleted (original files untouched)", Toast.LENGTH_SHORT).show();
                         finish();
                     }
                 }

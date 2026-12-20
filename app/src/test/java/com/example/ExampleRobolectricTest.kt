@@ -725,4 +725,91 @@ class ExampleRobolectricTest {
     assertNotNull(matchedB)
     assertEquals("nfc_cs_sem5_b", matchedB!!.sectionId)
   }
+
+  @Test
+  fun `zen dark minimalist theme applies neon lime tokens to surfaces, FAB, and bottom navigation`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(android.graphics.Color.parseColor("#121212"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_background))
+    assertEquals(android.graphics.Color.parseColor("#1C1C1E"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_surface))
+    assertEquals(android.graphics.Color.parseColor("#BEF264"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_accent))
+    assertEquals(android.graphics.Color.parseColor("#233012"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_accent_container))
+    assertEquals(android.graphics.Color.parseColor("#ECFCCB"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_on_accent_container))
+    assertEquals(android.graphics.Color.parseColor("#BEF264"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_fab_bg))
+    assertEquals(android.graphics.Color.parseColor("#0F172A"), androidx.core.content.ContextCompat.getColor(context, R.color.zen_on_fab))
+
+    context.getSharedPreferences("zen_prefs", Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(OnboardingActivity.PREF_KEY_MIGRATION, false)
+      .commit()
+    SecureProfileStore.markProfileSetupSeen(context)
+
+    val activity = Robolectric.buildActivity(MainActivity::class.java)
+      .create()
+      .start()
+      .resume()
+      .get()
+    ShadowLooper.idleMainLooper()
+
+    val fab = activity.findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.fab_add)
+    assertNotNull(fab)
+    assertEquals(
+      androidx.core.content.ContextCompat.getColor(activity, R.color.zen_fab_bg),
+      fab.backgroundTintList?.defaultColor
+    )
+    assertEquals(
+      androidx.core.content.ContextCompat.getColor(activity, R.color.zen_on_fab),
+      fab.imageTintList?.defaultColor
+    )
+
+    val navAttendanceText = activity.findViewById<TextView>(R.id.tv_nav_attendance_text)
+    val navNotesText = activity.findViewById<TextView>(R.id.tv_nav_notes_text)
+    assertEquals(
+      androidx.core.content.ContextCompat.getColor(activity, R.color.zen_nav_pill_fg),
+      navAttendanceText.currentTextColor
+    )
+    assertEquals(
+      androidx.core.content.ContextCompat.getColor(activity, R.color.zen_nav_inactive),
+      navNotesText.currentTextColor
+    )
+    val pillBg = activity.findViewById<View>(R.id.pill_nav_attendance).background as? android.graphics.drawable.GradientDrawable
+    assertNotNull(pillBg)
+    assertEquals(
+      androidx.core.content.ContextCompat.getColor(activity, R.color.zen_nav_pill_bg),
+      pillBg?.color?.defaultColor
+    )
+  }
+
+  @Test
+  fun `zen dark theme is enforced without light theme toggle`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    ThemeHelper.applySavedThemeMode(context)
+    assertTrue(ThemeHelper.isDarkModeEnabled(context))
+    assertEquals(androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES, androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode())
+
+    context.getSharedPreferences("zen_prefs", Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(OnboardingActivity.PREF_KEY_MIGRATION, false)
+      .commit()
+    SecureProfileStore.markProfileSetupSeen(context)
+
+    val removedHeaderToggleId = context.resources.getIdentifier("btn_header_theme_toggle", "id", context.packageName)
+    assertEquals(0, removedHeaderToggleId)
+    val removedSettingsToggleId = context.resources.getIdentifier("switch_dark_mode", "id", context.packageName)
+    assertEquals(0, removedSettingsToggleId)
+
+    val darkMain = Robolectric.buildActivity(MainActivity::class.java)
+      .create()
+      .start()
+      .resume()
+      .get()
+    ShadowLooper.idleMainLooper()
+
+    val darkPillBg = darkMain.findViewById<View>(R.id.pill_nav_attendance).background as? android.graphics.drawable.GradientDrawable
+    assertNotNull(darkPillBg)
+    assertEquals(android.graphics.Color.parseColor("#BEF264"), darkPillBg?.color?.defaultColor)
+    assertEquals(
+      android.graphics.Color.parseColor("#0F172A"),
+      darkMain.findViewById<TextView>(R.id.tv_nav_attendance_text).currentTextColor
+    )
+  }
 }

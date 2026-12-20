@@ -44,6 +44,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.widget.NestedScrollView;
@@ -51,8 +52,12 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.Observer;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import android.net.Uri;
+import android.widget.PopupMenu;
 import androidx.viewpager2.widget.ViewPager2;
 
+import com.example.adapter.FileAttachmentAdapter;
+import com.example.adapter.FolderAdapter;
 import com.example.adapter.NoteAdapter;
 import com.example.adapter.SubjectAnalyticsAdapter;
 import com.example.adapter.TaskAdapter;
@@ -61,12 +66,16 @@ import com.example.database.AppDatabase;
 import com.example.model.AttendanceHistory;
 import com.example.model.ClassSchedule;
 import com.example.model.ClassWithTodayStatus;
+import com.example.model.FileAttachment;
 import com.example.model.Note;
+import com.example.model.NoteFolder;
 import com.example.model.ScheduleSyncModels.ScheduleUpdatePreview;
 import com.example.model.SubjectStats;
 import com.example.model.Task;
 import com.example.model.UserProfile;
+import com.example.util.AttachmentHelper;
 import com.example.util.DeleteConfirmationDialog;
+import com.example.util.NotesSheetHelper;
 import com.example.util.NotificationHelper;
 import com.example.util.ScheduleSyncPreferences;
 import com.example.util.ScheduleUpdateDialog;
@@ -107,11 +116,15 @@ import java.util.Set;
  */
 public class MainActivity extends AppCompatActivity implements
         NoteAdapter.OnNoteClickListener,
+        NoteAdapter.OnNoteAiShareListener,
+        FolderAdapter.OnFolderActionListener,
+        FileAttachmentAdapter.OnAttachmentActionListener,
         TaskAdapter.OnTaskActionListener,
         WeeklyScheduleAdapter.OnScheduleActionListener,
         SubjectAnalyticsAdapter.OnSubjectClickListener {
 
     private static final String PREFS_ZEN = "zen_prefs";
+    private static final String KEY_SAVED_TAB = "saved_current_tab";
 
     public static final int TAB_NOTES = 0;
     public static final int TAB_TASKS = 1;
@@ -157,9 +170,23 @@ public class MainActivity extends AppCompatActivity implements
     // Page Views & Adapters - Notes & Tasks
     private RecyclerView rvNotes;
     private RecyclerView rvTasks;
+    private RecyclerView rvNoteFolders;
+    private RecyclerView rvRootAttachments;
+    private TextView tvRootNotesLabel;
+    private TextView tvRootAttachmentsLabel;
+    private LinearLayout bannerNotesRelink;
+    private TextView tvNotesRelinkText;
+    private LinearLayout layoutNotesMultiSelect;
+    private TextView tvNotesSelectedCount;
+    private TextView chipNotesAll, chipNotesOnly, chipNotesPdfs, chipNotesDocs, chipNotesImages, chipNotesTexts;
+    private String activeNotesFilter = "all";
+    private String activeNotesQuery = "";
+    private FileAttachment pendingRootRelinkTarget = null;
     private View layoutEmptyNotes;
     private View layoutEmptyTasks;
     private NoteAdapter noteAdapter;
+    private FolderAdapter noteFolderAdapter;
+    private FileAttachmentAdapter rootAttachmentAdapter;
     private TaskAdapter taskAdapter;
 
     // Page Views & Adapters - Attendance Tracker & Dashboard
@@ -171,6 +198,9 @@ public class MainActivity extends AppCompatActivity implements
 
     // Cached Data
     private List<Note> currentNotes = new ArrayList<>();
+    private List<Note> allNotesForStats = new ArrayList<>();
+    private List<NoteFolder> allNoteFolders = new ArrayList<>();
+    private List<FileAttachment> allFileAttachments = new ArrayList<>();
     private List<Task> currentTasks = new ArrayList<>();
     private List<Task> allDashboardTasks = new ArrayList<>();
     private List<ClassSchedule> currentSchedules = new ArrayList<>();
@@ -185,9 +215,20 @@ public class MainActivity extends AppCompatActivity implements
     private AppDatabase database;
     private LiveData<List<Note>> activeNotesLiveData;
     private LiveData<List<Task>> activeTasksLiveData;
+    private boolean notesMetaObserversAttached = false;
     private boolean attendanceObserversAttached = false;
     private final Observer<List<Note>> notesObserver = this::updateNotesList;
     private final Observer<List<Task>> tasksObserver = this::updateTasksList;
+
+    // SAF Launchers for Notes Tab
+    private final ActivityResultLauncher<String[]> rootAttachLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::handleRootAttachUri);
+
+    private final ActivityResultLauncher<String[]> rootSingleRelinkLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::handleRootSingleRelinkUri);
+
+    private final ActivityResultLauncher<Uri> rootBatchRelinkLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::handleRootBatchRelinkTree);
 
     // Notification Permission Launcher (Android 13+)
     private final ActivityResultLauncher<String> requestPermissionLauncher =
@@ -210,10 +251,15 @@ public class MainActivity extends AppCompatActivity implements
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeHelper.applySavedThemeMode(this);
         // Handle splash screen transition using AndroidX SplashScreen API
         SplashScreen.installSplashScreen(this);
 
         super.onCreate(savedInstanceState);
+
+        if (savedInstanceState != null) {
+            currentTab = savedInstanceState.getInt(KEY_SAVED_TAB, TAB_ATTENDANCE);
+        }
 
         // Check if first-launch onboarding is required before inflating the main dashboard
         if (checkAndLaunchOnboarding()) {
@@ -461,6 +507,8 @@ public class MainActivity extends AppCompatActivity implements
             btnHeaderProfile.setOnClickListener(v -> openProfileSetup());
         }
 
+        ThemeHelper.attachPressScale(btnSettings, btnHeaderProfile, fabAdd);
+
         if (dotLocalPulse != null) {
             pulseAnimator = ObjectAnimator.ofFloat(dotLocalPulse, View.ALPHA, 1.0f, 0.35f);
             pulseAnimator.setDuration(900);
@@ -470,6 +518,12 @@ public class MainActivity extends AppCompatActivity implements
         }
 
         refreshProfileHeader();
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(KEY_SAVED_TAB, currentTab);
     }
 
     private void refreshProfileHeader() {
@@ -548,6 +602,19 @@ public class MainActivity extends AppCompatActivity implements
 
     private void setupAdapters() {
         noteAdapter = new NoteAdapter(this);
+        noteAdapter.setAiShareListener(this);
+        noteAdapter.setSelectionChangedListener(count -> {
+            if (layoutNotesMultiSelect != null && tvNotesSelectedCount != null) {
+                if (count > 0) {
+                    layoutNotesMultiSelect.setVisibility(View.VISIBLE);
+                    tvNotesSelectedCount.setText(count + (count == 1 ? " selected" : " selected"));
+                } else {
+                    layoutNotesMultiSelect.setVisibility(View.GONE);
+                }
+            }
+        });
+        noteFolderAdapter = new FolderAdapter(this);
+        rootAttachmentAdapter = new FileAttachmentAdapter(this);
         taskAdapter = new TaskAdapter(this);
         weeklyScheduleAdapter = new WeeklyScheduleAdapter(this, this);
         subjectAnalyticsAdapter = new SubjectAnalyticsAdapter(this, this);
@@ -572,15 +639,15 @@ public class MainActivity extends AppCompatActivity implements
             }
         });
 
-        viewPager.setCurrentItem(TAB_ATTENDANCE, false);
-        onTabChanged(TAB_ATTENDANCE);
+        viewPager.setCurrentItem(currentTab, false);
+        onTabChanged(currentTab);
     }
 
     private void setupNavigation() {
         int accentColor = ThemeHelper.getAccentColor(this);
-        if (pillNavNotes != null) pillNavNotes.setBackground(ThemeHelper.createActiveTabDrawable(accentColor));
-        if (pillNavTasks != null) pillNavTasks.setBackground(ThemeHelper.createActiveTabDrawable(accentColor));
-        if (pillNavAttendance != null) pillNavAttendance.setBackground(ThemeHelper.createActiveTabDrawable(accentColor));
+        if (pillNavNotes != null) pillNavNotes.setBackground(ThemeHelper.createActiveTabDrawable(this, accentColor));
+        if (pillNavTasks != null) pillNavTasks.setBackground(ThemeHelper.createActiveTabDrawable(this, accentColor));
+        if (pillNavAttendance != null) pillNavAttendance.setBackground(ThemeHelper.createActiveTabDrawable(this, accentColor));
 
         btnNavNotes.setOnClickListener(v -> selectTabDirectly(TAB_NOTES));
         btnNavTasks.setOnClickListener(v -> selectTabDirectly(TAB_TASKS));
@@ -626,10 +693,9 @@ public class MainActivity extends AppCompatActivity implements
         pill.setScaleY(scale);
 
         boolean isActive = progress >= 0.5f;
-        int accentColor = ThemeHelper.getAccentColor(this);
-        int onAccentColor = ThemeHelper.getOnAccentColor(accentColor);
-        int inactiveColor = ContextCompat.getColor(this, R.color.zen_text_secondary);
-        updateTabItemVisuals(icon, text, isActive, onAccentColor, inactiveColor);
+        int activeColor = ContextCompat.getColor(this, R.color.zen_nav_pill_fg);
+        int inactiveColor = ContextCompat.getColor(this, R.color.zen_nav_inactive);
+        updateTabItemVisuals(icon, text, isActive, activeColor, inactiveColor);
     }
 
     private void updatePillStates(int activeTab, boolean animate) {
@@ -658,10 +724,9 @@ public class MainActivity extends AppCompatActivity implements
             pill.setScaleY(targetScale);
         }
 
-        int accentColor = ThemeHelper.getAccentColor(this);
-        int onAccentColor = ThemeHelper.getOnAccentColor(accentColor);
-        int inactiveColor = ContextCompat.getColor(this, R.color.zen_text_secondary);
-        updateTabItemVisuals(icon, text, isActive, onAccentColor, inactiveColor);
+        int activeColor = ContextCompat.getColor(this, R.color.zen_nav_pill_fg);
+        int inactiveColor = ContextCompat.getColor(this, R.color.zen_nav_inactive);
+        updateTabItemVisuals(icon, text, isActive, activeColor, inactiveColor);
     }
 
     private void onTabChanged(int tab) {
@@ -728,13 +793,13 @@ public class MainActivity extends AppCompatActivity implements
         ThemeHelper.applyAccentToBadge(tvItemCountBadge, accentColor);
 
         if (pillNavNotes != null) {
-            pillNavNotes.setBackground(ThemeHelper.createActiveTabDrawable(accentColor));
+            pillNavNotes.setBackground(ThemeHelper.createActiveTabDrawable(this, accentColor));
         }
         if (pillNavTasks != null) {
-            pillNavTasks.setBackground(ThemeHelper.createActiveTabDrawable(accentColor));
+            pillNavTasks.setBackground(ThemeHelper.createActiveTabDrawable(this, accentColor));
         }
         if (pillNavAttendance != null) {
-            pillNavAttendance.setBackground(ThemeHelper.createActiveTabDrawable(accentColor));
+            pillNavAttendance.setBackground(ThemeHelper.createActiveTabDrawable(this, accentColor));
         }
 
         updatePillStates(currentTab, false);
@@ -781,11 +846,27 @@ public class MainActivity extends AppCompatActivity implements
 
     private void observeDatabase(String query) {
         if (currentTab == TAB_NOTES) {
+            activeNotesQuery = query != null ? query.trim() : "";
+            if (!notesMetaObserversAttached) {
+                notesMetaObserversAttached = true;
+                database.noteFolderDao().getAllFolders().observe(this, list -> {
+                    allNoteFolders = list != null ? list : new ArrayList<>();
+                    renderNotesTabContents();
+                });
+                database.noteDao().getAllNotes().observe(this, list -> {
+                    allNotesForStats = list != null ? list : new ArrayList<>();
+                    renderNotesTabContents();
+                });
+                database.fileAttachmentDao().getAllAttachments().observe(this, list -> {
+                    allFileAttachments = list != null ? list : new ArrayList<>();
+                    renderNotesTabContents();
+                });
+            }
             if (activeNotesLiveData != null) {
                 activeNotesLiveData.removeObserver(notesObserver);
             }
             activeNotesLiveData = TextUtils.isEmpty(query)
-                    ? database.noteDao().getAllNotes()
+                    ? database.noteDao().getRootNotes()
                     : database.noteDao().searchNotes(query);
             activeNotesLiveData.observe(this, notesObserver);
         } else if (currentTab == TAB_TASKS) {
@@ -918,25 +999,135 @@ public class MainActivity extends AppCompatActivity implements
 
     private void updateNotesList(List<Note> notes) {
         this.currentNotes = notes != null ? notes : new ArrayList<>();
-        noteAdapter.setNotes(currentNotes);
-
-        if (rvNotes != null && layoutEmptyNotes != null) {
-            if (currentNotes.isEmpty()) {
-                layoutEmptyNotes.setVisibility(View.VISIBLE);
-                rvNotes.setVisibility(View.GONE);
-            } else {
-                layoutEmptyNotes.setVisibility(View.GONE);
-                rvNotes.setVisibility(View.VISIBLE);
-            }
-        }
+        renderNotesTabContents();
 
         if (currentTab == TAB_NOTES) {
             updateNotesBadge();
         }
     }
 
+    private void renderNotesTabContents() {
+        if (noteAdapter == null) return;
+
+        // Attachment count per note
+        Map<Integer, Integer> noteAttCounts = new HashMap<>();
+        int totalUnlinked = 0;
+        for (FileAttachment att : allFileAttachments) {
+            if (att.isNeedsRelink()) totalUnlinked++;
+            if (att.getNoteId() != null && att.getNoteId() > 0) {
+                int nid = att.getNoteId();
+                Integer prev = noteAttCounts.get(nid);
+                noteAttCounts.put(nid, prev == null ? 1 : prev + 1);
+            }
+        }
+        noteAdapter.setAttachmentCounts(noteAttCounts);
+
+        // Relink banner
+        if (bannerNotesRelink != null && tvNotesRelinkText != null) {
+            if (totalUnlinked > 0) {
+                bannerNotesRelink.setVisibility(View.VISIBLE);
+                tvNotesRelinkText.setText("⚠ " + totalUnlinked
+                        + (totalUnlinked == 1 ? " file needs relinking" : " files need relinking"));
+            } else {
+                bannerNotesRelink.setVisibility(View.GONE);
+            }
+        }
+
+        String q = activeNotesQuery != null ? activeNotesQuery.toLowerCase(Locale.ROOT) : "";
+
+        // Folders (root folders when not searching, matching folders when searching)
+        if (noteFolderAdapter != null && rvNoteFolders != null) {
+            List<NoteFolder> visibleFolders = new ArrayList<>();
+            if ("all".equals(activeNotesFilter)) {
+                for (NoteFolder f : allNoteFolders) {
+                    boolean matchesRoot = !q.isEmpty() || f.getParentFolderId() == null;
+                    boolean matchesQuery = q.isEmpty() || f.getDisplayLabel().toLowerCase(Locale.ROOT).contains(q);
+                    if (matchesRoot && matchesQuery) visibleFolders.add(f);
+                }
+            }
+            Map<Integer, FolderAdapter.FolderStats> statsMap =
+                    FolderDetailActivity.computeFolderStatsMap(allNoteFolders, allNotesForStats, allFileAttachments);
+            noteFolderAdapter.setData(visibleFolders, statsMap);
+            rvNoteFolders.setVisibility(visibleFolders.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        // Notes
+        List<Note> visibleNotes = new ArrayList<>();
+        if ("all".equals(activeNotesFilter) || "note".equals(activeNotesFilter)) {
+            visibleNotes.addAll(currentNotes);
+        }
+        noteAdapter.setNotes(visibleNotes);
+        if (tvRootNotesLabel != null) {
+            tvRootNotesLabel.setVisibility(visibleNotes.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (rvNotes != null) {
+            rvNotes.setVisibility(visibleNotes.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        // Root / Filtered Attachments
+        List<FileAttachment> visibleAttachments = new ArrayList<>();
+        if (!"note".equals(activeNotesFilter)) {
+            for (FileAttachment att : allFileAttachments) {
+                boolean isRootOnly = q.isEmpty() && "all".equals(activeNotesFilter)
+                        ? (att.getFolderId() == null && att.getNoteId() == null)
+                        : true;
+                if (!isRootOnly) continue;
+
+                boolean typeMatch = "all".equals(activeNotesFilter)
+                        || ("pdf".equals(activeNotesFilter) && FileAttachment.EXT_PDF.equals(att.getExtension()))
+                        || ("docs".equals(activeNotesFilter) && att.isDocFamily())
+                        || ("img".equals(activeNotesFilter) && FileAttachment.EXT_IMG.equals(att.getExtension()))
+                        || ("txt".equals(activeNotesFilter) && FileAttachment.EXT_TXT.equals(att.getExtension()));
+                if (!typeMatch) continue;
+
+                boolean queryMatch = q.isEmpty()
+                        || att.getDisplayName().toLowerCase(Locale.ROOT).contains(q)
+                        || att.getSubject().toLowerCase(Locale.ROOT).contains(q)
+                        || att.getCategory().toLowerCase(Locale.ROOT).contains(q)
+                        || att.getTopicTags().toLowerCase(Locale.ROOT).contains(q);
+                if (queryMatch) visibleAttachments.add(att);
+            }
+        }
+        if (rootAttachmentAdapter != null && rvRootAttachments != null && tvRootAttachmentsLabel != null) {
+            rootAttachmentAdapter.setAttachments(visibleAttachments);
+            rvRootAttachments.setVisibility(visibleAttachments.isEmpty() ? View.GONE : View.VISIBLE);
+            tvRootAttachmentsLabel.setVisibility(visibleAttachments.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        boolean hasFolders = rvNoteFolders != null && rvNoteFolders.getVisibility() == View.VISIBLE;
+        if (layoutEmptyNotes != null) {
+            layoutEmptyNotes.setVisibility(
+                    visibleNotes.isEmpty() && visibleAttachments.isEmpty() && !hasFolders
+                            ? View.VISIBLE
+                            : View.GONE
+            );
+        }
+
+        updateNotesFilterChipStyles();
+    }
+
+    private void updateNotesFilterChipStyles() {
+        TextView[] chips = {chipNotesAll, chipNotesOnly, chipNotesPdfs, chipNotesDocs, chipNotesImages, chipNotesTexts};
+        String[] keys = {"all", "note", "pdf", "docs", "img", "txt"};
+        int activeColor = ContextCompat.getColor(this, R.color.zen_accent);
+        int inactiveColor = ContextCompat.getColor(this, R.color.zen_text_secondary);
+        for (int i = 0; i < chips.length; i++) {
+            if (chips[i] == null) continue;
+            boolean selected = keys[i].equals(activeNotesFilter);
+            chips[i].setBackgroundResource(selected ? R.drawable.bg_chip_active_lime : R.drawable.bg_chip_inactive_dark);
+            chips[i].setTextColor(selected ? activeColor : inactiveColor);
+        }
+    }
+
     private void updateNotesBadge() {
-        if (currentNotes == null || currentNotes.isEmpty()) {
+        int folderCount = 0;
+        for (NoteFolder f : allNoteFolders) {
+            if (f.getParentFolderId() == null) folderCount++;
+        }
+        int totalNotes = allNotesForStats.size();
+        if (folderCount > 0) {
+            tvItemCountBadge.setText(folderCount + "F • " + totalNotes + "N");
+        } else if (currentNotes == null || currentNotes.isEmpty()) {
             tvItemCountBadge.setText("0 notes");
         } else {
             tvItemCountBadge.setText(currentNotes.size() + (currentNotes.size() == 1 ? " note" : " notes"));
@@ -1006,12 +1197,70 @@ public class MainActivity extends AppCompatActivity implements
             if (holder instanceof NotesViewHolder) {
                 NotesViewHolder nHolder = (NotesViewHolder) holder;
                 rvNotes = nHolder.rvNotes;
+                rvNoteFolders = nHolder.rvNoteFolders;
+                rvRootAttachments = nHolder.rvRootAttachments;
+                tvRootNotesLabel = nHolder.tvRootNotesLabel;
+                tvRootAttachmentsLabel = nHolder.tvRootAttachmentsLabel;
+                bannerNotesRelink = nHolder.bannerNotesRelink;
+                tvNotesRelinkText = nHolder.tvNotesRelinkText;
+                layoutNotesMultiSelect = nHolder.layoutNotesMultiSelect;
+                tvNotesSelectedCount = nHolder.tvNotesSelectedCount;
+                chipNotesAll = nHolder.chipAll;
+                chipNotesOnly = nHolder.chipNotes;
+                chipNotesPdfs = nHolder.chipPdfs;
+                chipNotesDocs = nHolder.chipDocs;
+                chipNotesImages = nHolder.chipImages;
+                chipNotesTexts = nHolder.chipTexts;
                 layoutEmptyNotes = nHolder.layoutEmptyNotes;
 
                 rvNotes.setLayoutManager(new LinearLayoutManager(MainActivity.this));
                 rvNotes.setAdapter(noteAdapter);
-                rvNotes.clearOnScrollListeners();
-                rvNotes.addOnScrollListener(verticalScrollStateListener);
+                rvNoteFolders.setLayoutManager(new LinearLayoutManager(MainActivity.this));
+                rvNoteFolders.setAdapter(noteFolderAdapter);
+                rvRootAttachments.setLayoutManager(new LinearLayoutManager(MainActivity.this));
+                rvRootAttachments.setAdapter(rootAttachmentAdapter);
+
+                if (nHolder.btnNewFolder != null) {
+                    nHolder.btnNewFolder.setOnClickListener(v ->
+                            NotesSheetHelper.showCreateOrRenameFolderSheet(MainActivity.this, null, "", (name, sem) -> {
+                                NoteFolder f = new NoteFolder(name, null, sem);
+                                AppDatabase.databaseWriteExecutor.execute(() -> database.noteFolderDao().insert(f));
+                                Toast.makeText(MainActivity.this, "Folder created", Toast.LENGTH_SHORT).show();
+                            })
+                    );
+                }
+                if (nHolder.btnAttachRoot != null) {
+                    nHolder.btnAttachRoot.setOnClickListener(v ->
+                            rootAttachLauncher.launch(AttachmentHelper.SUPPORTED_MIME_TYPES)
+                    );
+                }
+                if (nHolder.btnBatchRelink != null) {
+                    nHolder.btnBatchRelink.setOnClickListener(v -> rootBatchRelinkLauncher.launch(null));
+                }
+                if (nHolder.btnMultiAi != null) {
+                    nHolder.btnMultiAi.setOnClickListener(v -> shareSelectedRootNotes());
+                }
+                if (nHolder.btnMultiClose != null) {
+                    nHolder.btnMultiClose.setOnClickListener(v -> noteAdapter.clearSelection());
+                }
+
+                View.OnClickListener chipClick = v -> {
+                    int id = v.getId();
+                    if (id == R.id.chip_notes_all) activeNotesFilter = "all";
+                    else if (id == R.id.chip_notes_only) activeNotesFilter = "note";
+                    else if (id == R.id.chip_notes_pdfs) activeNotesFilter = "pdf";
+                    else if (id == R.id.chip_notes_docs) activeNotesFilter = "docs";
+                    else if (id == R.id.chip_notes_images) activeNotesFilter = "img";
+                    else if (id == R.id.chip_notes_texts) activeNotesFilter = "txt";
+                    renderNotesTabContents();
+                };
+                if (chipNotesAll != null) chipNotesAll.setOnClickListener(chipClick);
+                if (chipNotesOnly != null) chipNotesOnly.setOnClickListener(chipClick);
+                if (chipNotesPdfs != null) chipNotesPdfs.setOnClickListener(chipClick);
+                if (chipNotesDocs != null) chipNotesDocs.setOnClickListener(chipClick);
+                if (chipNotesImages != null) chipNotesImages.setOnClickListener(chipClick);
+                if (chipNotesTexts != null) chipNotesTexts.setOnClickListener(chipClick);
+
                 updateNotesList(currentNotes);
             } else if (holder instanceof TasksViewHolder) {
                 TasksViewHolder tHolder = (TasksViewHolder) holder;
@@ -1038,11 +1287,44 @@ public class MainActivity extends AppCompatActivity implements
 
     static class NotesViewHolder extends RecyclerView.ViewHolder {
         RecyclerView rvNotes;
+        RecyclerView rvNoteFolders;
+        RecyclerView rvRootAttachments;
+        TextView tvRootNotesLabel;
+        TextView tvRootAttachmentsLabel;
+        LinearLayout bannerNotesRelink;
+        TextView tvNotesRelinkText;
+        View btnBatchRelink;
+        LinearLayout layoutNotesMultiSelect;
+        TextView tvNotesSelectedCount;
+        View btnMultiAi;
+        View btnMultiClose;
+        View btnNewFolder;
+        View btnAttachRoot;
+        TextView chipAll, chipNotes, chipPdfs, chipDocs, chipImages, chipTexts;
         View layoutEmptyNotes;
 
         NotesViewHolder(@NonNull View itemView) {
             super(itemView);
             rvNotes = itemView.findViewById(R.id.rv_notes);
+            rvNoteFolders = itemView.findViewById(R.id.rv_note_folders);
+            rvRootAttachments = itemView.findViewById(R.id.rv_root_attachments);
+            tvRootNotesLabel = itemView.findViewById(R.id.tv_root_notes_label);
+            tvRootAttachmentsLabel = itemView.findViewById(R.id.tv_root_attachments_label);
+            bannerNotesRelink = itemView.findViewById(R.id.banner_notes_relink);
+            tvNotesRelinkText = itemView.findViewById(R.id.tv_notes_relink_text);
+            btnBatchRelink = itemView.findViewById(R.id.btn_notes_batch_relink);
+            layoutNotesMultiSelect = itemView.findViewById(R.id.layout_notes_multiselect);
+            tvNotesSelectedCount = itemView.findViewById(R.id.tv_notes_selected_count);
+            btnMultiAi = itemView.findViewById(R.id.btn_notes_multiselect_ai);
+            btnMultiClose = itemView.findViewById(R.id.btn_notes_multiselect_close);
+            btnNewFolder = itemView.findViewById(R.id.btn_new_folder);
+            btnAttachRoot = itemView.findViewById(R.id.btn_attach_root_file);
+            chipAll = itemView.findViewById(R.id.chip_notes_all);
+            chipNotes = itemView.findViewById(R.id.chip_notes_only);
+            chipPdfs = itemView.findViewById(R.id.chip_notes_pdfs);
+            chipDocs = itemView.findViewById(R.id.chip_notes_docs);
+            chipImages = itemView.findViewById(R.id.chip_notes_images);
+            chipTexts = itemView.findViewById(R.id.chip_notes_texts);
             layoutEmptyNotes = itemView.findViewById(R.id.layout_empty_notes);
         }
     }
@@ -1136,6 +1418,7 @@ public class MainActivity extends AppCompatActivity implements
         View layoutEmptySchedule;
 
         // Analytics Sub-View
+        ImageButton btnBackFromAnalytics;
         TextView tvAnalyticsSemesterPill;
         TextView tvAnalyticsEnrolledCount;
         View btnAnalyticsToSchedule;
@@ -1223,6 +1506,7 @@ public class MainActivity extends AppCompatActivity implements
             rvWeeklySchedule = itemView.findViewById(R.id.rv_weekly_schedule);
             layoutEmptySchedule = itemView.findViewById(R.id.layout_empty_schedule);
 
+            btnBackFromAnalytics = itemView.findViewById(R.id.btn_back_from_analytics);
             tvAnalyticsSemesterPill = itemView.findViewById(R.id.tv_analytics_semester_pill);
             tvAnalyticsEnrolledCount = itemView.findViewById(R.id.tv_analytics_enrolled_count);
             btnAnalyticsToSchedule = itemView.findViewById(R.id.btn_analytics_to_schedule);
@@ -1270,6 +1554,9 @@ public class MainActivity extends AppCompatActivity implements
 
             // Sub-View Navigation Listeners
             btnBackFromSchedule.setOnClickListener(v -> switchSubTab(SUB_TAB_TODAY));
+            if (btnBackFromAnalytics != null) {
+                btnBackFromAnalytics.setOnClickListener(v -> switchSubTab(SUB_TAB_TODAY));
+            }
             if (btnScheduleSync != null) {
                 btnScheduleSync.setOnClickListener(v -> {
                     ThemeHelper.performHaptic(v);
@@ -1280,6 +1567,15 @@ public class MainActivity extends AppCompatActivity implements
             if (btnAnalyticsToSchedule != null) {
                 btnAnalyticsToSchedule.setOnClickListener(v -> switchSubTab(SUB_TAB_TIMETABLE));
             }
+            ThemeHelper.attachPressScale(
+                    btnDashboardBolt,
+                    btnBackFromSchedule,
+                    btnBackFromAnalytics,
+                    btnScheduleSync,
+                    btnScheduleToAnalytics,
+                    btnAnalyticsToSchedule,
+                    fabAddClass
+            );
             setupAnalyticsFilters();
 
             // Schedule Day Filters (Strictly Monday-Friday)
@@ -1876,7 +2172,7 @@ public class MainActivity extends AppCompatActivity implements
             int enrolledCount = distinctCourses.size();
             if (tvAnalyticsEnrolledCount != null) {
                 tvAnalyticsEnrolledCount.setText(String.format(Locale.getDefault(),
-                        "%d %s Enrolled", enrolledCount, enrolledCount == 1 ? "Course" : "Courses"));
+                        "%d %s", enrolledCount, enrolledCount == 1 ? "course" : "courses"));
             }
             if (filterAnalyticsAll != null) {
                 filterAnalyticsAll.setText(String.format(Locale.getDefault(), "All (%d)", allStats.size()));
@@ -1904,14 +2200,14 @@ public class MainActivity extends AppCompatActivity implements
                 rvSubjectAnalytics.setVisibility(View.GONE);
                 if (tvAnalyticsEmptyTitle != null && tvAnalyticsEmptyDesc != null) {
                     if ("THEORY".equals(currentAnalyticsFilter) && !allStats.isEmpty()) {
-                        tvAnalyticsEmptyTitle.setText("No Theory courses recorded");
-                        tvAnalyticsEmptyDesc.setText("Mark attendance for a Theory class or switch to All.");
+                        tvAnalyticsEmptyTitle.setText("No theory courses");
+                        tvAnalyticsEmptyDesc.setText("Mark a Theory class or switch to All.");
                     } else if ("LAB".equals(currentAnalyticsFilter) && !allStats.isEmpty()) {
-                        tvAnalyticsEmptyTitle.setText("No Laboratory courses recorded");
-                        tvAnalyticsEmptyDesc.setText("Mark attendance for a Lab class or switch to All.");
+                        tvAnalyticsEmptyTitle.setText("No lab courses");
+                        tvAnalyticsEmptyDesc.setText("Mark a Lab class or switch to All.");
                     } else {
-                        tvAnalyticsEmptyTitle.setText("No analytics available");
-                        tvAnalyticsEmptyDesc.setText("Configure your class schedule and mark attendance to see detailed subject statistics.");
+                        tvAnalyticsEmptyTitle.setText("No analytics yet");
+                        tvAnalyticsEmptyDesc.setText("Add classes and mark attendance to track progress.");
                     }
                 }
             } else {
@@ -2465,11 +2761,235 @@ public class MainActivity extends AppCompatActivity implements
                 0L,
                 () -> {
                     AppDatabase.databaseWriteExecutor.execute(() -> {
+                        database.fileAttachmentDao().deleteByNoteId(note.getId());
                         database.noteDao().delete(note);
                     });
-                    Toast.makeText(MainActivity.this, "Note deleted", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "Note deleted (original files untouched)", Toast.LENGTH_SHORT).show();
                 }
         );
+    }
+
+    @Override
+    public void onNoteAiShare(Note note) {
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            List<FileAttachment> noteAtts = database.fileAttachmentDao().getAttachmentsByNoteSync(note.getId());
+            List<Note> single = new ArrayList<>();
+            single.add(note);
+            String title = !TextUtils.isEmpty(note.getTitle()) ? note.getTitle() : "ZEN Note";
+            runOnUiThread(() -> NotesSheetHelper.showAiShareBundleSheet(
+                    MainActivity.this,
+                    "Share Note & Files",
+                    title,
+                    null,
+                    single,
+                    noteAtts
+            ));
+        });
+    }
+
+    private void shareSelectedRootNotes() {
+        List<Note> selected = noteAdapter.getSelectedNotes();
+        if (selected.isEmpty()) return;
+        List<Integer> ids = new ArrayList<>();
+        for (Note n : selected) ids.add(n.getId());
+        noteAdapter.clearSelection();
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            List<FileAttachment> atts = database.fileAttachmentDao().getAttachmentsForNotesSync(ids);
+            String title = selected.size() == 1
+                    ? (!TextUtils.isEmpty(selected.get(0).getTitle()) ? selected.get(0).getTitle() : "Selected Note")
+                    : selected.size() + " Selected Notes";
+            runOnUiThread(() -> NotesSheetHelper.showAiShareBundleSheet(
+                    MainActivity.this,
+                    "Share Selected Notes",
+                    title,
+                    null,
+                    selected,
+                    atts
+            ));
+        });
+    }
+
+    // Folder & Root Attachment Callbacks
+    @Override
+    public void onFolderClick(NoteFolder folder) {
+        Intent intent = new Intent(this, FolderDetailActivity.class);
+        intent.putExtra(FolderDetailActivity.EXTRA_FOLDER_ID, folder.getId());
+        intent.putExtra(FolderDetailActivity.EXTRA_FOLDER_NAME, folder.getDisplayLabel());
+        startActivity(intent);
+    }
+
+    @Override
+    public void onFolderAiShare(NoteFolder folder) {
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            List<Integer> subtreeIds = collectSubtreeIds(folder.getId());
+            List<Note> notes = database.noteDao().getNotesByFoldersSync(subtreeIds);
+            List<FileAttachment> atts = database.fileAttachmentDao().getAttachmentsForFoldersSync(subtreeIds);
+            runOnUiThread(() -> NotesSheetHelper.showAiShareBundleSheet(
+                    MainActivity.this,
+                    "Share Semester Folder",
+                    folder.getDisplayLabel(),
+                    folder,
+                    notes,
+                    atts
+            ));
+        });
+    }
+
+    @Override
+    public void onFolderMoreClick(NoteFolder folder, View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, "Rename Folder");
+        menu.getMenu().add(0, 2, 1, "Share ZIP / AI Brief");
+        menu.getMenu().add(0, 3, 2, "Delete Folder (Unlink Only)");
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                NotesSheetHelper.showCreateOrRenameFolderSheet(this, folder, null, (name, sem) -> {
+                    folder.setName(name);
+                    folder.setSemesterTag(sem);
+                    AppDatabase.databaseWriteExecutor.execute(() -> database.noteFolderDao().update(folder));
+                });
+                return true;
+            } else if (item.getItemId() == 2) {
+                onFolderAiShare(folder);
+                return true;
+            } else if (item.getItemId() == 3) {
+                DeleteConfirmationDialog.show(
+                        this,
+                        "Delete Folder?",
+                        "This removes the folder and unlinks its file references from ZEN. Your original files on device storage will NEVER be deleted.",
+                        folder.getDisplayLabel(),
+                        "Unlink Only",
+                        R.drawable.bg_pill_surface_outline,
+                        ContextCompat.getColor(this, R.color.zen_text_secondary),
+                        "Original files stay untouched",
+                        null,
+                        "Delete Folder",
+                        () -> AppDatabase.databaseWriteExecutor.execute(() -> {
+                            List<Integer> ids = collectSubtreeIds(folder.getId());
+                            for (int fid : ids) {
+                                database.fileAttachmentDao().deleteByFolderId(fid);
+                                database.noteDao().deleteByFolderId(fid);
+                                database.noteFolderDao().deleteById(fid);
+                            }
+                            runOnUiThread(() -> Toast.makeText(this, "Folder removed (original files untouched)", Toast.LENGTH_SHORT).show());
+                        })
+                );
+                return true;
+            }
+            return false;
+        });
+        menu.show();
+    }
+
+    private List<Integer> collectSubtreeIds(int rootId) {
+        List<Integer> ids = new ArrayList<>();
+        java.util.Deque<Integer> q = new java.util.ArrayDeque<>();
+        q.add(rootId);
+        while (!q.isEmpty()) {
+            int cur = q.poll();
+            ids.add(cur);
+            List<NoteFolder> children = database.noteFolderDao().getSubfoldersSync(cur);
+            for (NoteFolder c : children) q.add(c.getId());
+        }
+        return ids;
+    }
+
+    @Override
+    public void onOpenAttachment(FileAttachment attachment) {
+        AttachmentHelper.openAttachment(this, attachment, broken ->
+                Toast.makeText(this, "File link broken. Tap Relink to reconnect.", Toast.LENGTH_SHORT).show()
+        );
+    }
+
+    @Override
+    public void onUnlinkAttachment(FileAttachment attachment) {
+        DeleteConfirmationDialog.show(
+                this,
+                "Unlink File?",
+                "This removes the reference from ZEN only. Your original file on device storage will NOT be deleted.",
+                attachment.getDisplayName(),
+                "Unlink Only",
+                R.drawable.bg_pill_surface_outline,
+                ContextCompat.getColor(this, R.color.zen_text_secondary),
+                AttachmentHelper.formatBytes(attachment.getSizeBytes()),
+                attachment.getExtension().toUpperCase(Locale.ROOT),
+                "Unlink",
+                () -> AppDatabase.databaseWriteExecutor.execute(() -> {
+                    database.fileAttachmentDao().deleteById(attachment.getId());
+                    runOnUiThread(() -> Toast.makeText(this, "File unlinked (original untouched)", Toast.LENGTH_SHORT).show());
+                })
+        );
+    }
+
+    @Override
+    public void onRelinkAttachment(FileAttachment attachment) {
+        pendingRootRelinkTarget = attachment;
+        rootSingleRelinkLauncher.launch(AttachmentHelper.SUPPORTED_MIME_TYPES);
+    }
+
+    private void handleRootAttachUri(Uri uri) {
+        if (uri == null) return;
+        AttachmentHelper.takePersistableReadPermission(this, uri);
+        AttachmentHelper.AttachmentMetadata meta = AttachmentHelper.queryMetadata(this, uri);
+        String uriStr = uri.toString();
+        String normalized = FileAttachment.normalizeUriString(uriStr);
+        String scopeKey = FileAttachment.buildScopeKey(null, null);
+
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            int dup = database.fileAttachmentDao().countByScopeAndUri(scopeKey, normalized);
+            runOnUiThread(() -> {
+                if (dup > 0) {
+                    Toast.makeText(this, "This file is already linked here.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                NotesSheetHelper.showAttachmentMetadataSheet(this, meta, "", "Reference", (subject, category, tags) -> {
+                    FileAttachment att = new FileAttachment(
+                            null, null, uriStr, meta.displayName, meta.mimeType,
+                            meta.extension, meta.sizeBytes, subject, category, tags
+                    );
+                    AppDatabase.databaseWriteExecutor.execute(() -> {
+                        try {
+                            database.fileAttachmentDao().insert(att);
+                            runOnUiThread(() -> Toast.makeText(this, "File linked (no copy made)", Toast.LENGTH_SHORT).show());
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Already linked here.", Toast.LENGTH_SHORT).show());
+                        }
+                    });
+                });
+            });
+        });
+    }
+
+    private void handleRootSingleRelinkUri(Uri uri) {
+        FileAttachment target = pendingRootRelinkTarget;
+        pendingRootRelinkTarget = null;
+        if (uri == null || target == null) return;
+        AttachmentHelper.takePersistableReadPermission(this, uri);
+        AttachmentHelper.AttachmentMetadata meta = AttachmentHelper.queryMetadata(this, uri);
+        String uriStr = uri.toString();
+        String normalized = FileAttachment.normalizeUriString(uriStr);
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            database.fileAttachmentDao().relinkAttachment(
+                    target.getId(), uriStr, normalized,
+                    meta.sizeBytes > 0 ? meta.sizeBytes : target.getSizeBytes(), meta.mimeType
+            );
+            runOnUiThread(() -> Toast.makeText(this, "Relinked " + target.getDisplayName(), Toast.LENGTH_SHORT).show());
+        });
+    }
+
+    private void handleRootBatchRelinkTree(Uri treeUri) {
+        if (treeUri == null) return;
+        Toast.makeText(this, "Scanning folder to relink missing files...", Toast.LENGTH_SHORT).show();
+        AppDatabase.databaseWriteExecutor.execute(() -> {
+            List<FileAttachment> unlinked = database.fileAttachmentDao().getUnlinkedAttachmentsSync();
+            AttachmentHelper.RelinkResult res = AttachmentHelper.batchRelinkFromTree(this, treeUri, unlinked);
+            runOnUiThread(() -> Toast.makeText(
+                    this,
+                    "Relinked " + res.relinkedCount + " file(s)"
+                            + (res.stillMissingCount > 0 ? " • " + res.stillMissingCount + " still missing" : ""),
+                    Toast.LENGTH_LONG
+            ).show());
+        });
     }
 
     // =========================================================================

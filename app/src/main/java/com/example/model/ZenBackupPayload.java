@@ -42,20 +42,34 @@ public class ZenBackupPayload implements Serializable {
     @SerializedName("attendance_records")
     private List<AttendanceHistory> attendanceRecords = new ArrayList<>();
 
+    @SerializedName("note_folders")
+    private List<NoteFolder> noteFolders = new ArrayList<>();
+
+    @SerializedName("file_attachments")
+    private List<FileAttachment> fileAttachments = new ArrayList<>();
+
     public ZenBackupPayload() {
         this.exportTimestamp = System.currentTimeMillis();
     }
 
     public ZenBackupPayload(String backupType, List<Note> notes, List<Task> tasks,
                             List<ClassSchedule> schedules, List<AttendanceHistory> attendanceRecords) {
+        this(backupType, notes, tasks, schedules, attendanceRecords, new ArrayList<>(), new ArrayList<>());
+    }
+
+    public ZenBackupPayload(String backupType, List<Note> notes, List<Task> tasks,
+                            List<ClassSchedule> schedules, List<AttendanceHistory> attendanceRecords,
+                            List<NoteFolder> noteFolders, List<FileAttachment> fileAttachments) {
         this.appName = "ZEN";
-        this.version = "1.0";
+        this.version = "2.0";
         this.backupType = backupType;
         this.exportTimestamp = System.currentTimeMillis();
         this.notes = notes != null ? notes : new ArrayList<>();
         this.tasks = tasks != null ? tasks : new ArrayList<>();
         this.schedules = schedules != null ? schedules : new ArrayList<>();
         this.attendanceRecords = attendanceRecords != null ? attendanceRecords : new ArrayList<>();
+        this.noteFolders = noteFolders != null ? noteFolders : new ArrayList<>();
+        this.fileAttachments = fileAttachments != null ? fileAttachments : new ArrayList<>();
     }
 
     public String getAppName() {
@@ -120,5 +134,21 @@ public class ZenBackupPayload implements Serializable {
 
     public void setAttendanceRecords(List<AttendanceHistory> attendanceRecords) {
         this.attendanceRecords = attendanceRecords;
+    }
+
+    public List<NoteFolder> getNoteFolders() {
+        return noteFolders != null ? noteFolders : new ArrayList<>();
+    }
+
+    public void setNoteFolders(List<NoteFolder> noteFolders) {
+        this.noteFolders = noteFolders;
+    }
+
+    public List<FileAttachment> getFileAttachments() {
+        return fileAttachments != null ? fileAttachments : new ArrayList<>();
+    }
+
+    public void setFileAttachments(List<FileAttachment> fileAttachments) {
+        this.fileAttachments = fileAttachments;
     }
 }

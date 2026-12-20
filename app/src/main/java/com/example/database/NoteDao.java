@@ -73,10 +73,28 @@ public interface NoteDao {
     List<Note> getAllNotesSync();
 
     /**
-     * Search notes where the title or content contains the search term.
+     * Search notes where the title, content, subject, or category contains the search term.
      * @param query The search keyword.
      * @return LiveData list of matching notes.
      */
-    @Query("SELECT * FROM notes WHERE title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' ORDER BY is_important DESC, timestamp DESC")
+    @Query("SELECT * FROM notes WHERE title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' OR subject LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%' ORDER BY is_important DESC, timestamp DESC")
     LiveData<List<Note>> searchNotes(String query);
+
+    @Query("SELECT * FROM notes WHERE folder_id = :folderId ORDER BY is_important DESC, timestamp DESC")
+    LiveData<List<Note>> getNotesByFolder(int folderId);
+
+    @Query("SELECT * FROM notes WHERE folder_id = :folderId ORDER BY is_important DESC, timestamp DESC")
+    List<Note> getNotesByFolderSync(int folderId);
+
+    @Query("SELECT * FROM notes WHERE folder_id IS NULL ORDER BY is_important DESC, timestamp DESC")
+    LiveData<List<Note>> getRootNotes();
+
+    @Query("SELECT * FROM notes WHERE folder_id IN (:folderIds) ORDER BY is_important DESC, timestamp DESC")
+    List<Note> getNotesByFoldersSync(List<Integer> folderIds);
+
+    @Query("DELETE FROM notes WHERE folder_id = :folderId")
+    void deleteByFolderId(int folderId);
+
+    @Query("UPDATE notes SET folder_id = :targetFolderId WHERE id = :noteId")
+    void moveNoteToFolder(int noteId, Integer targetFolderId);
 }

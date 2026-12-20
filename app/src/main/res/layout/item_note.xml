@@ -16,29 +16,32 @@
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="14dp">
+        android:paddingStart="14dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="12dp">
 
-        <!-- Optional Top Badges Row (Important / Date) -->
+        <!-- Optional Top Badges Row (Important / Subject / Category / Date) -->
         <LinearLayout
             android:id="@+id/layout_badges_row"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="7dp"
+            android:layout_marginBottom="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone"
             app:layout_constraintBottom_toTopOf="@id/tv_note_title"
-            app:layout_constraintEnd_toStartOf="@id/btn_delete_note"
+            app:layout_constraintEnd_toStartOf="@id/btn_note_ai_share"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             tools:visibility="visible">
 
-            <!-- Important Tag Badge -->
+            <!-- Important / Pinned Tag Badge -->
             <LinearLayout
                 android:id="@+id/badge_important"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="5dp"
+                android:layout_marginEnd="6dp"
                 android:background="@drawable/bg_badge"
                 android:gravity="center_vertical"
                 android:paddingStart="7dp"
@@ -52,8 +55,8 @@
                     android:id="@+id/iv_badge_important_star"
                     android:layout_width="12dp"
                     android:layout_height="12dp"
-                    android:contentDescription="Important"
-                    android:src="@drawable/ic_star_filled"
+                    android:contentDescription="Pinned note"
+                    android:src="@drawable/ic_pin"
                     app:tint="@color/zen_accent" />
 
                 <TextView
@@ -65,9 +68,9 @@
                     android:gravity="center_vertical"
                     android:includeFontPadding="false"
                     android:letterSpacing="0.05"
-                    android:text="IMPORTANT"
+                    android:text="PINNED"
                     android:textColor="@color/zen_accent"
-                    android:textSize="11sp" />
+                    android:textSize="10.5sp" />
             </LinearLayout>
 
             <!-- Target Date Badge -->
@@ -100,7 +103,7 @@
                     android:gravity="center_vertical"
                     android:includeFontPadding="false"
                     android:textColor="@color/zen_text_secondary"
-                    android:textSize="11sp"
+                    android:textSize="10.5sp"
                     tools:text="Aug 25, 2026" />
             </LinearLayout>
         </LinearLayout>
@@ -109,25 +112,40 @@
             android:id="@+id/tv_note_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="4dp"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/zen_text_primary"
             android:textSize="15sp"
-            app:layout_constraintEnd_toStartOf="@id/btn_delete_note"
+            android:textStyle="bold"
+            app:layout_constraintEnd_toStartOf="@id/btn_note_ai_share"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/layout_badges_row"
-            tools:text="Architecture Ideas" />
+            tools:text="Lecture 08: Cache Memory &amp; Mapping" />
+
+        <ImageButton
+            android:id="@+id/btn_note_ai_share"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="AI study brief or share note"
+            android:padding="14dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_auto_awesome"
+            app:layout_constraintBottom_toBottomOf="@id/tv_note_title"
+            app:layout_constraintEnd_toStartOf="@id/btn_delete_note"
+            app:layout_constraintTop_toTopOf="@id/tv_note_title"
+            app:tint="@color/zen_accent" />
 
         <ImageButton
             android:id="@+id/btn_delete_note"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/delete"
-            android:padding="5dp"
+            android:padding="14dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_delete"
             app:layout_constraintBottom_toBottomOf="@id/tv_note_title"
@@ -139,31 +157,85 @@
             android:id="@+id/tv_note_preview"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="10dp"
             android:ellipsize="end"
             android:fontFamily="sans-serif"
             android:includeFontPadding="false"
             android:lineSpacingExtra="2dp"
-            android:maxLines="3"
+            android:maxLines="2"
             android:textColor="@color/zen_text_secondary"
-            android:textSize="12sp"
+            android:textSize="12.5sp"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/tv_note_title"
-            tools:text="Exploring Clean Architecture for better unit testing of Room entities and DAOs..." />
+            tools:text="Direct mapping vs Set-associative... TAG bits calculation formula..." />
+
+        <View
+            android:id="@+id/divider_note_footer"
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="10dp"
+            android:background="@color/zen_divider"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/tv_note_preview" />
 
         <TextView
             android:id="@+id/tv_note_date"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="8dp"
+            android:ellipsize="end"
             android:fontFamily="monospace"
             android:includeFontPadding="false"
+            android:maxLines="1"
             android:textColor="@color/zen_text_tertiary"
             android:textSize="11sp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/pill_note_attachments"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tv_note_preview"
-            tools:text="OCT 24 • 10:30 AM" />
+            app:layout_constraintTop_toBottomOf="@id/divider_note_footer"
+            tools:text="Oct 1 • CS-5th-A • #lecture" />
+
+        <LinearLayout
+            android:id="@+id/pill_note_attachments"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/bg_pill_surface_high"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="@id/tv_note_date"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@id/tv_note_date"
+            tools:visibility="visible">
+
+            <ImageView
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:contentDescription="Attachments"
+                android:src="@drawable/ic_attach_file"
+                app:tint="@color/zen_secondary" />
+
+            <TextView
+                android:id="@+id/tv_note_attachment_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:fontFamily="monospace"
+                android:includeFontPadding="false"
+                android:textColor="@color/zen_text_secondary"
+                android:textSize="11sp"
+                tools:text="2 files" />
+        </LinearLayout>
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 </com.google.android.material.card.MaterialCardView>

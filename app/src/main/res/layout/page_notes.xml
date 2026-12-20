@@ -5,52 +5,372 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rv_notes"
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/scroll_notes_page"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
-        android:paddingStart="13dp"
-        android:paddingTop="7dp"
-        android:paddingEnd="13dp"
-        android:paddingBottom="80dp"
-        tools:listitem="@layout/item_note" />
+        android:paddingTop="4dp"
+        android:paddingBottom="92dp">
 
-    <!-- Empty State for Notes -->
-    <LinearLayout
-        android:id="@+id/layout_empty_notes"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="26dp"
-        android:visibility="gone">
-
-        <ImageView
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:contentDescription="Empty Notes"
-            android:src="@drawable/ic_notes"
-            app:tint="@color/zen_surface_highlight" />
-
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="13dp"
-            android:fontFamily="sans-serif-medium"
-            android:text="@string/empty_notes_title"
-            android:textColor="@color/zen_text_primary"
-            android:textSize="15sp" />
+            android:orientation="vertical"
+            android:paddingStart="13dp"
+            android:paddingEnd="13dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:fontFamily="sans-serif"
-            android:gravity="center"
-            android:text="@string/empty_notes_desc"
-            android:textColor="@color/zen_text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
+            <!-- Dynamic Relink Banner across all folders/notes -->
+            <LinearLayout
+                android:id="@+id/banner_notes_relink"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_banner_amber"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="2dp"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <TextView
+                    android:id="@+id/tv_notes_relink_text"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif"
+                    android:maxLines="1"
+                    android:textColor="@color/status_warning"
+                    android:textSize="12sp"
+                    tools:text="⚠ 3 files need relinking" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_notes_batch_relink"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:fontFamily="monospace"
+                    android:minHeight="48dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="10dp"
+                    android:text="[Batch Relink →]"
+                    android:textAllCaps="false"
+                    android:textColor="@color/status_warning"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Multi-Select Action Bar -->
+            <LinearLayout
+                android:id="@+id/layout_notes_multiselect"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_card_note"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="4dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tv_notes_selected_count"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/zen_accent"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold"
+                    tools:text="2 selected" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_notes_multiselect_ai"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="AI / Share"
+                    android:textAllCaps="false"
+                    android:textColor="@color/zen_accent"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    app:icon="@drawable/ic_auto_awesome"
+                    app:iconSize="16dp"
+                    app:iconTint="@color/zen_accent" />
+
+                <ImageButton
+                    android:id="@+id/btn_notes_multiselect_close"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Cancel selection"
+                    android:padding="13dp"
+                    android:src="@drawable/ic_close"
+                    app:tint="@color/zen_text_secondary" />
+            </LinearLayout>
+
+            <!-- Folders Header + New Folder & Attach actions -->
+            <LinearLayout
+                android:id="@+id/header_notes_folders"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.08"
+                    android:text="FOLDERS"
+                    android:textColor="@color/zen_text_tertiary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_attach_root_file"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minHeight="48dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="Attach"
+                    android:textAllCaps="false"
+                    android:textColor="@color/zen_secondary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:icon="@drawable/ic_attach_file"
+                    app:iconSize="15dp"
+                    app:iconTint="@color/zen_secondary" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_new_folder"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minHeight="48dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="6dp"
+                    android:text="New Folder"
+                    android:textAllCaps="false"
+                    android:textColor="@color/zen_accent"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:icon="@drawable/ic_create_new_folder"
+                    app:iconSize="16dp"
+                    app:iconTint="@color/zen_accent" />
+            </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rv_note_folders"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:nestedScrollingEnabled="false"
+                android:visibility="gone"
+                tools:listitem="@layout/item_folder_card"
+                tools:visibility="visible" />
+
+            <!-- Horizontal Type Filter Chips -->
+            <HorizontalScrollView
+                android:id="@+id/scroll_notes_filter_chips"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/chip_notes_all"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip_active_lime"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="All"
+                        android:textColor="@color/zen_accent"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/chip_notes_only"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip_inactive_dark"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="Notes"
+                        android:textColor="@color/zen_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/chip_notes_pdfs"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip_inactive_dark"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="PDFs"
+                        android:textColor="@color/zen_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/chip_notes_docs"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip_inactive_dark"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="Docs"
+                        android:textColor="@color/zen_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/chip_notes_images"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_chip_inactive_dark"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="Images"
+                        android:textColor="@color/zen_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/chip_notes_texts"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:background="@drawable/bg_chip_inactive_dark"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:text="Texts"
+                        android:textColor="@color/zen_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <!-- Notes Section Header -->
+            <TextView
+                android:id="@+id/tv_root_notes_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.08"
+                android:text="NOTES"
+                android:textColor="@color/zen_text_tertiary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rv_notes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:nestedScrollingEnabled="false"
+                tools:listitem="@layout/item_note" />
+
+            <!-- Attached Files Section (matching search / filter / root) -->
+            <TextView
+                android:id="@+id/tv_root_attachments_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.08"
+                android:text="LINKED REFERENCE FILES"
+                android:textColor="@color/zen_text_tertiary"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rv_root_attachments"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:nestedScrollingEnabled="false"
+                android:visibility="gone"
+                tools:listitem="@layout/item_file_attachment" />
+
+            <!-- Empty State for Notes -->
+            <LinearLayout
+                android:id="@+id/layout_empty_notes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingStart="26dp"
+                android:paddingTop="48dp"
+                android:paddingEnd="26dp"
+                android:paddingBottom="32dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
+                    android:contentDescription="Empty Notes"
+                    android:src="@drawable/ic_notes"
+                    app:tint="@color/zen_surface_highlight" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="13dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="@string/empty_notes_title"
+                    android:textColor="@color/zen_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:fontFamily="sans-serif"
+                    android:gravity="center"
+                    android:text="Create a note, organize into folders, or link PDFs/Docs/Images without duplication."
+                    android:textColor="@color/zen_text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 </FrameLayout>
